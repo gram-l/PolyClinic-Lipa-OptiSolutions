@@ -1,0 +1,139 @@
+<?php
+
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\LoginController;
+use App\Http\Controllers\EmailController;
+use App\Http\Controllers\ForgotPasswordController;
+use App\Http\Controllers\ApiAuthController;
+use App\Http\Controllers\PolyclinicController;
+use App\Http\Controllers\ServiceController;
+use App\Http\Controllers\ClinicInfoController;
+use App\Http\Controllers\AppointmentController;
+use App\Http\Controllers\ComplaintController;
+use App\Http\Controllers\FeedbackController;
+use App\Http\Controllers\BotManController;
+
+
+require __DIR__.'/admin_acc/web.php';
+require __DIR__.'/staff_acc/web.php';
+
+
+Route::get('/', [PolyclinicController::class, 'home']);
+
+Route::get('/sample', function () {
+    return view('sample');
+});
+
+// Login form (named 'login' so auth middleware knows where to redirect)
+Route::get('/auth/login', function () {
+    return view('auth.login');
+})->name('login');
+
+Route::post('/auth/login', [LoginController::class, 'login']);
+Route::post('/logout', [LoginController::class, 'logout'])->name('logout');
+
+// Admin pages and actions are defined only in admin_acc/web.php so their
+// auth and Admin role middleware cannot be replaced by weaker duplicates.
+
+//sample email route
+use Illuminate\Support\Facades\Mail;
+use App\Mail\AppointmentConfirmation;
+
+Route::get('/test-email', function () {
+    Mail::to('mikaelaloyola1020@gmail.com')->send(
+        new AppointmentConfirmation(
+            'John Doe',
+            'July 20, 2026',
+            'Dr. Lara'
+        )
+    );
+
+    return 'Email Sent!';
+});
+
+//forgot password route
+//step 1 – Email entry
+Route::get('/auth/forgot-password',  [ForgotPasswordController::class, 'showEmailForm'])->name('password.forgot');
+Route::post('/auth/forgot-password', [ForgotPasswordController::class, 'sendOtp'])->name('password.otp.send');
+
+//step 2 – OTP verification
+Route::get('/auth/verify-otp',  [ForgotPasswordController::class, 'showOtpForm'])->name('password.otp.form');
+Route::post('/auth/verify-otp', [ForgotPasswordController::class, 'verifyOtp'])->name('password.otp.verify');
+Route::post('/auth/resend-otp', [ForgotPasswordController::class, 'resendOtp'])->name('password.otp.resend');
+
+//Step 3 – New password
+Route::get('/auth/reset-password',  [ForgotPasswordController::class, 'showResetForm'])->name('password.reset.form');
+Route::post('/auth/reset-password', [ForgotPasswordController::class, 'resetPassword'])->name('password.reset.update');
+
+// Polyclinic Routes
+// About, Services, Doctors and Contact all now live as sections on the single
+// Home page (#about, #services, #doctors, #contact) instead of separate pages,
+// so the nav bar can highlight whichever section is on screen as you scroll.
+// These old URLs are kept as redirects only so existing bookmarks/links to
+// them still land in the right place instead of 404ing.
+Route::get('/home',     [PolyclinicController::class, 'home'])->name('home');
+Route::redirect('/about',    '/#about')->name('about');
+Route::redirect('/services', '/#services')->name('services');
+Route::redirect('/doctors',  '/#doctors')->name('doctors');
+Route::redirect('/contact',  '/#contact')->name('contact');
+Route::get('/chatbot',  [PolyclinicController::class, 'chatbot'])->name('chatbot');
+
+// General Privacy Notice page (linked from the privacy consent modal)
+Route::get('/privacy-notice', [PolyclinicController::class, 'privacyNotice'])->name('privacy-notice');
+
+// Patient answers the reminder email: signed link, so only the emailed link works.
+// GET only shows the choices; POST records the answer.
+Route::get('/visit/{id}/attendance', [\App\Http\Controllers\VisitAttendanceController::class, 'show'])
+    ->whereNumber('id')->middleware(['signed', 'throttle:30,1'])->name('visit.attendance.show');
+Route::post('/visit/{id}/attendance', [\App\Http\Controllers\VisitAttendanceController::class, 'store'])
+    ->whereNumber('id')->middleware(['signed', 'throttle:30,1'])->name('visit.attendance.store');
+
+// ===== BotMan route =====
+// Receives messages from the chat widget (script.js) and returns BotMan's reply
+// Throttled per IP (40 messages/minute is generous for a real back-and-forth
+// conversation but blocks scripted flooding of this public, unauthenticated
+// endpoint). Laravel returns a 429 automatically once exceeded.
+Route::post('/botman', [BotManController::class, 'handle'])
+    ->middleware('throttle:40,1')
+    ->name('botman.handle');
+
+// Receives a file the patient attaches in the chat widget and links it
+// into their inquiry thread so Admin/Staff can see it too.
+Route::post('/chatbot/attachment', [BotManController::class, 'attachment'])
+    ->middleware('throttle:40,1')
+    ->name('chatbot.attachment');
+Route::get('/chatbot/attachments/{reply}', [\App\Http\Controllers\ChatAttachmentController::class, 'show'])
+    ->whereNumber('reply')->name('chatbot.attachments.show');
+
+// Serve CSS files directly from resources/css/{folder} (no Vite needed)
+Route::get('/patient-css/{file}', function ($file) {
+    $path = resource_path('css/patient_css/' . $file);
+
+    if (!file_exists($path) || pathinfo($path, PATHINFO_EXTENSION) !== 'css') {
+        abort(404);
+    }
+
+    return response(file_get_contents($path), 200)
+        ->header('Content-Type', 'text/css');
+})->where('file', '.*\.css');
+
+Route::get('/admin-css/{file}', function ($file) {
+    $path = resource_path('css/admin_css/' . $file);
+
+    if (!file_exists($path) || pathinfo($path, PATHINFO_EXTENSION) !== 'css') {
+        abort(404);
+    }
+
+    return response(file_get_contents($path), 200)
+        ->header('Content-Type', 'text/css');
+})->where('file', '.*\.css');
+
+
+Route::get('/debug-cert', function () {
+    $path = env('MYSQL_ATTR_SSL_CA');
+    return response()->json([
+        'env_value' => $path,
+        'exists' => $path ? file_exists($path) : null,
+        'readable' => $path ? is_readable($path) : null,
+    ]);
+});
